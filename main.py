@@ -13,11 +13,15 @@ import uvicorn
 import os
 import sys
 
-# Configurar encoding UTF-8 para Windows
+# Configurar encoding UTF-8 en Windows sin reemplazar ni cerrar flujos capturados (p. ej. pytest)
 if sys.platform == "win32":
-    import io
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
+    for _stream_name in ("stdout", "stderr"):
+        _stream = getattr(sys, _stream_name, None)
+        if _stream is not None and hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except (AttributeError, ValueError):
+                pass
 
 # Cargar variables de entorno
 load_dotenv()
@@ -285,9 +289,25 @@ async def get_schedule_by_employee(
 
 
 @app.get("/health")
-async def health_check():
-    """Health check para monitoreo"""
-    return {"status": "healthy"}
+def health_check():
+    """Comprueba que la API responde y que la base de datos está accesible."""
+    from fastapi.responses import JSONResponse
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+    from models.database import engine
+    from utils.logging_config import log_error
+
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except SQLAlchemyError as error:
+        log_error("Falló la comprobación de conexión a la base de datos", error=error)
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unhealthy", "database": "disconnected"}
+        )
+
+    return {"status": "healthy", "database": "connected"}
 
 
 
