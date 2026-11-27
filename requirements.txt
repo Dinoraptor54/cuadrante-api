@@ -9,6 +9,7 @@ pydantic-settings>=2.0.0
 
 # Base de datos
 sqlalchemy>=2.0.0
+psycopg[binary]>=3.2.3  # PostgreSQL con driver psycopg 3 (Python 3.13)
 psycopg2-binary>=2.9.9  # PostgreSQL (para producción)
 
 # Utilidades
