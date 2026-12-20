@@ -121,8 +121,6 @@ app.add_middleware(
     RateLimitMiddleware,
     max_requests=settings.RATE_LIMIT_MAX_REQUESTS,
     window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
-    auth_max_requests=settings.AUTH_RATE_LIMIT_MAX_REQUESTS,
-    auth_window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
     exclude_paths=["/docs", "/openapi.json", "/redoc", "/health", "/api/"],
 )
 
