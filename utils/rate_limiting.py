@@ -6,6 +6,7 @@ Proporciona limitación de velocidad para endpoints
 
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from datetime import datetime, timedelta
 from collections import defaultdict
 from typing import Dict
@@ -79,7 +80,7 @@ class RateLimiter:
 rate_limiter = RateLimiter()
 
 
-class RateLimitMiddleware:
+class RateLimitMiddleware(BaseHTTPMiddleware):
     """Middleware de rate limiting para FastAPI"""
     
     def __init__(
@@ -89,7 +90,7 @@ class RateLimitMiddleware:
         window_seconds: int = 60,
         exclude_paths: list = None
     ):
-        self.app = app
+        super().__init__(app)
         self.max_requests = max_requests
         self.window_seconds = window_seconds
         self.exclude_paths = exclude_paths or [
@@ -98,7 +99,7 @@ class RateLimitMiddleware:
             "/health"
         ]
     
-    async def __call__(self, request: Request, call_next):
+    async def dispatch(self, request: Request, call_next):
         """Procesa la solicitud con rate limiting"""
         
         # Excluir rutas específicas

@@ -7,6 +7,7 @@ Centraliza el manejo de excepciones para toda la aplicación
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+from starlette.middleware.base import BaseHTTPMiddleware
 from utils.logging_config import log_error, log_warning
 from utils.validators import ValidationError
 import traceback
@@ -103,13 +104,13 @@ def setup_error_handlers(app: FastAPI) -> None:
         )
 
 
-class ErrorLoggingMiddleware:
+class ErrorLoggingMiddleware(BaseHTTPMiddleware):
     """Middleware para registrar errores en las respuestas"""
     
     def __init__(self, app: FastAPI):
-        self.app = app
+        super().__init__(app)
     
-    async def __call__(self, request: Request, call_next):
+    async def dispatch(self, request: Request, call_next):
         """Procesa la solicitud y registra errores"""
         try:
             response = await call_next(request)
