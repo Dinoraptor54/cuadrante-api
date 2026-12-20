@@ -28,7 +28,7 @@ load_dotenv()
 
 # Importar configuración
 from config import settings, validate_settings, print_settings
-from utils.logging_config import AppLogger, log_info
+from utils.logging_config import AppLogger, log_error, log_info
 
 # Validar configuración
 if not validate_settings():
@@ -95,7 +95,14 @@ def run_auto_migrations():
     log_info("Migraciones finalizadas.")
 
 # Ejecutar antes de crear la APP
-run_auto_migrations()
+try:
+    run_auto_migrations()
+except Exception as error:
+    log_error(
+        "Fallaron las migraciones automáticas (incluida la inspección de tablas); "
+        "la API continuará y Uvicorn podrá iniciar.",
+        error=error
+    )
 
 # Crear app FastAPI
 app = FastAPI(
@@ -107,6 +114,17 @@ app = FastAPI(
 # Configurar manejadores de error (antes de middlewares)
 from utils.error_handlers import setup_error_handlers
 setup_error_handlers(app)
+
+# Configurar rate limiting (registrado antes de CORS para que los 429 incluyan cabeceras CORS)
+from utils.rate_limiting import RateLimitMiddleware
+app.add_middleware(
+    RateLimitMiddleware,
+    max_requests=settings.RATE_LIMIT_MAX_REQUESTS,
+    window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
+    auth_max_requests=settings.AUTH_RATE_LIMIT_MAX_REQUESTS,
+    auth_window_seconds=settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
+    exclude_paths=["/docs", "/openapi.json", "/redoc", "/health", "/api/"],
+)
 
 # Configurar CORS con dominios permitidos
 allowed_origins = settings.get_allowed_origins

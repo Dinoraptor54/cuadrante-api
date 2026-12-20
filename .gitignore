@@ -1,62 +1,68 @@
-# Python
+# Entornos virtuales de Python
+venv/
+.venv/
+env/
+ENV/
+
+# Cachés y artefactos compilados de Python
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
-.Python
-env/
-venv/
-ENV/
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-# Virtual environments
-.venv/
-venv/
-ENV/
-
-# Environment variables
+# Variables de entorno y archivos con secretos locales
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+db_url.txt
 
-# Database
+# Bases de datos locales
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
-*.sqlite3
+*.sqlite*
 
-# IDE
+# Logs
+logs/
+*.log
+
+# Empaquetado y compilación
+build/
+dist/
+*.egg-info/
+wheels/
+
+# Cobertura de pruebas
+.coverage
+.coverage.*
+htmlcov/
+
+# Archivos temporales de editores y sistema operativo
 .vscode/
 .idea/
 *.swp
 *.swo
 *~
-
-# OS
+*.tmp
+*.bak
 .DS_Store
 Thumbs.db
+desktop.ini
 
-# Logs
-*.log
-logs/
-
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-
-# Railway
-.railway/
+# Herramientas locales y salidas de diagnóstico con posibles datos sensibles
+render_cli_dist/
+services.json
+services_utf8.json
+*.audit.txt
+audit_results.txt
+detailed_results.txt
+final_fix_audit.txt
+full_audit.txt
+integrity_audit.txt
+logs_preview.txt
+remote_error*.json

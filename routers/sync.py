@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List, Dict, Any, Optional
@@ -9,7 +11,12 @@ from services import sync_service
 from routers.auth import get_current_user
 
 # Crear tablas si no existen
-sql_models.Base.metadata.create_all(bind=engine)
+try:
+    sql_models.Base.metadata.create_all(bind=engine)
+except Exception:
+    logging.getLogger(__name__).exception(
+        "No se pudieron crear las tablas al importar routers.sync; la API continuará."
+    )
 
 router = APIRouter()
 
@@ -34,7 +41,7 @@ async def sync_full_data(
         raise HTTPException(status_code=403, detail="No autorizado para sincronizar")
 
     try:
-        sync_service.sync_data(db, data.dict())
+        sync_service.sync_data(db, data.model_dump())
         return {"status": "success", "message": "Sincronización completada"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error en sincronización: {str(e)}")
