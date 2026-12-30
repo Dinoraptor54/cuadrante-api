@@ -66,6 +66,15 @@
             display: none !important;
         }
 
+        .coverage-panel { margin-top: 24px; }
+        .coverage-summary { margin-bottom: 12px; font-weight: 600; }
+        .coverage-table-wrap { overflow-x: auto; }
+        .coverage-table { border-collapse: collapse; width: 100%; min-width: 980px; }
+        .coverage-table th, .coverage-table td { border: 1px solid #ccc; padding: 6px; text-align: center; }
+        .coverage-table td:first-child { text-align: left; min-width: 220px; }
+        .coverage-yes { background: #c8e6c9; color: #1b5e20; font-weight: 700; }
+        .coverage-no { background: #ffcdd2; color: #b71c1c; }
+
         @keyframes fadeIn {
             from {
                 opacity: 0;
@@ -436,6 +445,24 @@
                         🔄 Solicitar Permuta (Cambio)
                     </button>
                 </div>
+
+                <div id="coverage-panel" class="coverage-panel hidden">
+                    <h3>Cobertura anual de cuadrantes</h3>
+                    <div id="coverage-summary" class="coverage-summary"></div>
+                    <div class="coverage-table-wrap">
+                        <table id="coverage-table" class="coverage-table">
+                            <thead>
+                                <tr>
+                                    <th>Empleado</th>
+                                    <th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th>
+                                    <th>7</th><th>8</th><th>9</th><th>10</th><th>11</th><th>12</th>
+                                    <th>Cobertura</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -642,6 +669,12 @@
                 const response = await authFetch(`${API_URL}/api/empleados/`, {
                     headers: { 'Authorization': `Bearer ${token}` }
                 }, 'Error al obtener lista de empleados');
+                return await response.json();
+            },
+            async getCoverage(token, year) {
+                const response = await authFetch(`${API_URL}/api/empleados/cobertura/${year}`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                }, 'Error al obtener cobertura anual');
                 return await response.json();
             },
             async getSchedule(token, year, month) {
@@ -1030,6 +1063,16 @@
 
                 const isCoord = !!(userInfo && (userInfo.rol === 'coordinador' || userInfo.role === 'coordinador'));
 
+                const coveragePanel = document.getElementById('coverage-panel');
+                if (isCoord) {
+                    const year = state.currentDate.getFullYear();
+                    const coverage = await api.getCoverage(token, year);
+                    renderCoverage(coverage);
+                    coveragePanel.classList.remove('hidden');
+                } else {
+                    coveragePanel.classList.add('hidden');
+                }
+
                 if (state.allEmployees.length === 0) {
                     console.warn('⚠️ No se han encontrado empleados. Sincroniza desde el Escritorio.');
                     state.selectedEmployeeIndex = -1;
@@ -1055,6 +1098,7 @@
                                 console.log(`✅ ¡COINCIDENCIA! Encontrado en índice ${idx}:`, e);
                                 return true;
                             }
+
                             return false;
                         });
                     }
@@ -1101,6 +1145,36 @@
                 }
                 return false;
             }
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replaceAll('&', '&amp;')
+                .replaceAll('<', '&lt;')
+                .replaceAll('>', '&gt;')
+                .replaceAll('"', '&quot;')
+                .replaceAll("'", '&#039;');
+        }
+
+        function renderCoverage(data) {
+            const summary = document.getElementById('coverage-summary');
+            const tbody = document.querySelector('#coverage-table tbody');
+            summary.textContent =
+                `${data.resumen.total_empleados} empleados · ` +
+                `${data.resumen.meses_con_cuadrante} meses con cuadrante · ` +
+                `${data.resumen.meses_sin_cuadrante} meses sin cuadrante · ` +
+                `${data.resumen.cobertura_porcentaje}% cobertura`;
+
+            tbody.innerHTML = data.empleados.map(employee => {
+                const cells = employee.meses.map(m => {
+                    const cls = m.tiene_cuadrante ? 'coverage-yes' : 'coverage-no';
+                    const title = m.tiene_cuadrante
+                        ? `${m.turnos_validos} turnos válidos, ${m.horas} horas`
+                        : 'Sin cuadrante';
+                    return `<td class="${cls}" title="${escapeHtml(title)}">${m.tiene_cuadrante ? '✓' : 'Sin cuadrante'}</td>`;
+                }).join('');
+                return `<tr><td>${escapeHtml(employee.nombre_completo)}</td>${cells}<td>${employee.cobertura_porcentaje}% (${employee.meses_con_cuadrante}/12)</td></tr>`;
+            }).join('');
         }
 
         async function loadSchedule() {

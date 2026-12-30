@@ -4,9 +4,9 @@ Router de empleados
 Endpoints para consultar información de empleados
 """
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from typing import Optional
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, ConfigDict
+from typing import Optional, List
 import sys
 import os
 
@@ -14,6 +14,9 @@ sys.path.append('..')
 from routers.auth import get_current_user
 from routers.turnos import cargar_datos_desktop
 from models import sql_models
+from models.database import get_db
+from sqlalchemy import and_, case, func
+from sqlalchemy.orm import Session
 
 router = APIRouter()
 
@@ -32,33 +35,203 @@ class EmpleadoResponse(BaseModel):
     nombre_completo: str
     email: Optional[str] = None
     categoria: str
-    
-    class Config:
-        from_attributes = True
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CoberturaMesResponse(BaseModel):
+    mes: int
+    tiene_cuadrante: bool
+    estado: str
+    turnos: int
+    turnos_validos: int
+    horas: float
+
+
+class CoberturaEmpleadoResponse(BaseModel):
+    id: int
+    nombre_completo: str
+    email: Optional[str] = None
+    meses: List[CoberturaMesResponse]
+    meses_con_cuadrante: int
+    meses_sin_cuadrante: int
+    cobertura_porcentaje: float
+
+
+class ResumenCoberturaResponse(BaseModel):
+    total_empleados: int
+    empleados_con_cuadrante: int
+    empleados_sin_cuadrante: int
+    meses_con_cuadrante: int
+    meses_sin_cuadrante: int
+    cobertura_porcentaje: float
+
+
+class CoberturaAnualResponse(BaseModel):
+    anio: int
+    meses: List[int]
+    empleados: List[CoberturaEmpleadoResponse]
+    resumen: ResumenCoberturaResponse
 
 
 # Endpoints
 @router.get("/", response_model=list[EmpleadoResponse])
 async def listar_empleados(
     skip: int = 0,
-    limit: int = 100,
-    current_user=Depends(get_current_user)
+    limit: Optional[int] = Query(default=None),
+    current_user=Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    """Listar todos los empleados con paginación"""
-    # Validar paginación
+    """Listar catálogo completo; paginación solo si se solicita limit explícito."""
     from utils.validators import PaginationValidator
     from utils.error_handlers import ValidationError
     from fastapi import HTTPException
     try:
-        PaginationValidator.validate_pagination(skip, limit)
+        PaginationValidator.validate_pagination(skip, limit if limit is not None else 50)
     except ValidationError as e:
         raise HTTPException(status_code=400, detail=str(e))
     
-    from models.database import SessionLocal
-    db = SessionLocal()
-    empleados = db.query(sql_models.Empleado).offset(skip).limit(limit).all()
-    db.close()
+    query = db.query(sql_models.Empleado).order_by(
+        sql_models.Empleado.id.asc(),
+        sql_models.Empleado.nombre_completo.asc(),
+    )
+    if limit is not None:
+        query = query.offset(skip).limit(limit)
+    elif skip != 0:
+        raise HTTPException(status_code=400, detail="skip requiere limit explícito")
+    empleados = query.all()
     return empleados
+
+
+@router.get("/cobertura/{anio}", response_model=CoberturaAnualResponse)
+async def cobertura_anual(
+    anio: int,
+    current_user: dict = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    """Matriz 1-12 por empleado desde el catálogo completo con LEFT JOIN de turnos."""
+    from fastapi import HTTPException
+    from utils.validators import DateValidator
+    from utils.error_handlers import ValidationError
+
+    try:
+        DateValidator.validate_year(anio)
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    role = current_user.get("rol") or current_user.get("role")
+    if role != "coordinador":
+        raise HTTPException(status_code=403, detail="Solo coordinadores pueden consultar cobertura anual")
+
+    turno = sql_models.Turno
+    empleado = sql_models.Empleado
+    valid_turno = case(
+        (
+            and_(
+                turno.codigo_turno.is_not(None),
+                func.trim(turno.codigo_turno) != "",
+            ),
+            1,
+        ),
+        else_=0,
+    )
+
+    rows = (
+        db.query(
+            empleado.id.label("empleado_id"),
+            empleado.nombre_completo,
+            empleado.email,
+            turno.mes.label("mes"),
+            func.count(turno.id).label("turnos"),
+            func.coalesce(func.sum(valid_turno), 0).label("turnos_validos"),
+            func.coalesce(func.sum(turno.horas_trabajadas), 0).label("horas"),
+        )
+        .select_from(empleado)
+        .outerjoin(
+            turno,
+            and_(
+                turno.empleado_id == empleado.id,
+                turno.anio == anio,
+            ),
+        )
+        .group_by(
+            empleado.id,
+            empleado.nombre_completo,
+            empleado.email,
+            turno.mes,
+        )
+        .order_by(empleado.id.asc(), empleado.nombre_completo.asc(), turno.mes.asc())
+        .all()
+    )
+
+    employee_map = {}
+    for row in rows:
+        employee_map.setdefault(
+            row.empleado_id,
+            {
+                "id": row.empleado_id,
+                "nombre_completo": row.nombre_completo,
+                "email": row.email,
+                "por_mes": {},
+            },
+        )
+        if row.mes is not None:
+            employee_map[row.empleado_id]["por_mes"][int(row.mes)] = {
+                "turnos": int(row.turnos or 0),
+                "turnos_validos": int(row.turnos_validos or 0),
+                "horas": float(row.horas or 0),
+            }
+
+    empleados = []
+    meses_con_cuadrante = 0
+    empleados_con_cuadrante = 0
+    for employee in employee_map.values():
+        meses = []
+        con_cuadrante = 0
+        for mes in range(1, 13):
+            stats = employee["por_mes"].get(mes, {})
+            turnos = stats.get("turnos", 0)
+            turnos_validos = stats.get("turnos_validos", 0)
+            horas = stats.get("horas", 0)
+            tiene = turnos_validos > 0 or horas > 0
+            if tiene:
+                con_cuadrante += 1
+            meses.append({
+                "mes": mes,
+                "tiene_cuadrante": tiene,
+                "estado": "Cuadrante" if tiene else "Sin cuadrante",
+                "turnos": turnos,
+                "turnos_validos": turnos_validos,
+                "horas": horas,
+            })
+        meses_con_cuadrante += con_cuadrante
+        if con_cuadrante:
+            empleados_con_cuadrante += 1
+        empleados.append({
+            "id": employee["id"],
+            "nombre_completo": employee["nombre_completo"],
+            "email": employee["email"],
+            "meses": meses,
+            "meses_con_cuadrante": con_cuadrante,
+            "meses_sin_cuadrante": 12 - con_cuadrante,
+            "cobertura_porcentaje": round(con_cuadrante * 100 / 12, 1),
+        })
+
+    total_empleados = len(empleados)
+    total_meses = total_empleados * 12
+    return {
+        "anio": anio,
+        "meses": list(range(1, 13)),
+        "empleados": empleados,
+        "resumen": {
+            "total_empleados": total_empleados,
+            "empleados_con_cuadrante": empleados_con_cuadrante,
+            "empleados_sin_cuadrante": total_empleados - empleados_con_cuadrante,
+            "meses_con_cuadrante": meses_con_cuadrante,
+            "meses_sin_cuadrante": total_meses - meses_con_cuadrante,
+            "cobertura_porcentaje": round(meses_con_cuadrante * 100 / total_meses, 1) if total_meses else 0,
+        },
+    }
 
 
 @router.get("/perfil", response_model=PerfilEmpleado)
@@ -81,8 +254,6 @@ async def get_perfil(current_user: dict = Depends(get_current_user)):
 
 
 from services import empleados_service
-from models.database import get_db
-from sqlalchemy.orm import Session
 
 class BalanceResponse(BaseModel):
     anio: int
@@ -114,8 +285,9 @@ async def get_balance_anual(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail=str(e))
 
-    # Determinar qué empleado consultar
-    if id_empleado and current_user.get('role') == 'coordinador':
+    # Determinar qué empleado consultar (usa "rol" y admite "role" por compatibilidad)
+    user_role = current_user.get("rol") or current_user.get("role")
+    if id_empleado is not None and user_role == "coordinador":
         empleado = db.query(sql_models.Empleado).filter(sql_models.Empleado.id == id_empleado).first()
     else:
         # 1. Obtener usuario de BD para tener su ID
@@ -204,27 +376,8 @@ async def actualizar_perfil(
     from services import auth_service
     from fastapi import HTTPException
     
-    # Obtener usuario de BD con fallbacks para modo pruebas
+    # Obtener usuario autenticado (sin fallbacks inseguros ni auto-creación)
     user = auth_service.get_user_by_email(db, current_user['email'])
-    if not user:
-        from models.sql_models import User
-        user = db.query(User).filter(
-            User.full_name == current_user.get('nombre', '')
-        ).first()
-    if not user:
-        user = db.query(User).first()
-    # En modo pruebas, si no hay usuario, crear uno temporal
-    if not user and os.getenv("ENVIRONMENT", "development") != "production":
-        from models.sql_models import User
-        user = User(
-            email=current_user.get('email', 'test@example.com'),
-            hashed_password="temp",
-            full_name=current_user.get('nombre', 'Test User'),
-            role=current_user.get('rol', 'vigilante')
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
     if not user:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
     
@@ -292,8 +445,9 @@ async def get_balance_mensual(
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
     
-    # Determinar qué empleado consultar
-    if id_empleado and current_user.get('role') == 'coordinador':
+    # Determinar qué empleado consultar (usa "rol" y admite "role" por compatibilidad)
+    user_role = current_user.get("rol") or current_user.get("role")
+    if id_empleado is not None and user_role == "coordinador":
         empleado = db.query(sql_models.Empleado).filter(sql_models.Empleado.id == id_empleado).first()
     else:
         # Obtener usuario de BD
@@ -302,12 +456,12 @@ async def get_balance_mensual(
             return BalanceMensualResponse(
                 anio=anio,
                 mes=mes,
-                total_horas_trabajadas=0,
+                total_horas_trabajadas=0.0,
                 horas_convenio=147.3,  # Aproximado mensual (1768/12)
-                balance_horas=0,
+                balance_horas=0.0,
                 dias_trabajados=0,
-                horas_nocturnas=0,
-                dias_festivos=0
+                horas_nocturnas=0.0,
+                horas_festivas=0.0
             )
         
         # Buscar empleado asociado
@@ -319,10 +473,12 @@ async def get_balance_mensual(
         return BalanceMensualResponse(
             anio=anio,
             mes=mes,
-            total_horas_trabajadas=0,
+            total_horas_trabajadas=0.0,
             horas_convenio=147.3,
-            balance_horas=0,
-            dias_trabajados=0
+            balance_horas=0.0,
+            dias_trabajados=0,
+            horas_nocturnas=0.0,
+            horas_festivas=0.0
         )
     
     # Calcular balance mensual
